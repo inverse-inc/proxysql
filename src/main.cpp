@@ -19,6 +19,10 @@ using json = nlohmann::json;
 #include <sys/stat.h>
 #include <fcntl.h>
 
+#ifdef SYSTEMD
+#include <systemd/sd-daemon.h>
+#endif
+
 //#define PROXYSQL_EXTERN
 #include "cpp.h"
 #include "proxysql_listen_validator.h"
@@ -3524,6 +3528,9 @@ __start_label:
 #ifdef DEBUG
 		std::cerr << "WARNING: this is a DEBUG release and can be slow or perform poorly. Do not use it in production" << std::endl;
 #endif
+#ifdef SYSTEMD
+	sd_notify(0, "READY=1\nSTATUS=ProxySQL is now processing requests...");
+#endif
 	proxy_info("For information about products and services visit: https://proxysql.com/\n");
 	proxy_info("For online documentation visit: https://proxysql.com/documentation/\n");
 	proxy_info("For support visit: https://proxysql.com/services/support/\n");
@@ -3536,6 +3543,10 @@ __shutdown:
 	if (managed_startup_exit_code >= 0) {
 		__atomic_store_n(&glovars.shutdown, 1, __ATOMIC_RELEASE);
 	}
+#endif
+
+#ifdef SYSTEMD
+	sd_notify(0, "STOPPING=1");
 #endif
 
 	proxy_info("Starting shutdown...\n");

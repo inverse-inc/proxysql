@@ -186,6 +186,8 @@ ifeq ($(wildcard /usr/lib/systemd/system), /usr/lib/systemd/system)
 	SYSTEMD := 1
 endif
 
+export SYSTEMD
+
 ### check user/group
 USERCHECK :=
 GROUPCHECK :=

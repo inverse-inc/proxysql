@@ -112,6 +112,9 @@ endif
 endif
 MYCXXFLAGS += $(IDIRS) $(OPTZ) $(DEBUG) $(PSQLCH) $(PSQL40) $(PSQL31) $(PSQLFFTO) $(PSQLTSDB) $(PSQLED25519) -DGITVERSION=\"$(GIT_VERSION)\" $(NOJEM) $(WGCOV) $(WASAN)
 
+ifeq ($(SYSTEMD),1)
+	MYCXXFLAGS += -DSYSTEMD
+endif
 
 STATICMYLIBS := -Wl,-Bstatic \
 				-lconfig \
@@ -161,6 +164,10 @@ endif
 ifeq ($(CENTOSVER),6)
 	MYLIBS += -lgcrypt
 endif
+ifeq ($(SYSTEMD),1)
+	MYLIBS += -lsystemd
+endif
+
 SQLITE_VEC_OBJ := $(DEPS_PATH)/sqlite3/sqlite3/vec.o
 LIBPROXYSQLAR := $(PROXYSQL_LDIR)/libproxysql.a
 ifeq ($(UNAME_S),Darwin)
