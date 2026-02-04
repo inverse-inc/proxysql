@@ -100,6 +100,7 @@ src/proxysql
 src/*.pem
 test/deps/cluster_simulator/cluster_simulator
 binaries/*deb
+docker/local_builder/*deb
 binaries/*rpm
 tools/eventslog_reader_sample
 tools/eventlog_reader_to_json
