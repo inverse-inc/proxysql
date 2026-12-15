@@ -1,0 +1,123 @@
+name: PacketFence Trixie packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the built packages to PacketFence Pulp
+        type: boolean
+        default: false
+      packetfence_branch:
+        description: PacketFence devel or maintenance/X.Y branch for the target release
+        type: string
+        default: devel
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build Trixie packages
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/sysown/proxysql.git refs/tags/v3.0.13:refs/tags/v3.0.13
+          git merge-base --is-ancestor v3.0.13 HEAD
+          docker buildx build --platform linux/amd64 --progress plain \
+            --file docker/local_builder/Dockerfile.trixie --output type=local,dest=dist . \
+            > "$RUNNER_TEMP/proxysql-build.log" 2>&1 || {
+              tail -150 "$RUNNER_TEMP/proxysql-build.log" >&2
+              exit 1
+            }
+          dpkg-deb -f dist/proxysql_*.deb Package Version Architecture
+          dpkg-deb -f dist/proxysql-pxc-scheduler_*.deb Package Version Architecture
+          package_dir=$(mktemp -d)
+          trap 'rm -rf "$package_dir"' EXIT
+          dpkg-deb -x dist/proxysql_*.deb "$package_dir"
+          readelf --dyn-syms --wide "$package_dir/usr/bin/proxysql" | grep -F ' sd_notify@'
+      - name: Verify package installation on Trixie
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" debian:13-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq /packages/*.deb
+            proxysql --version
+            test -x /usr/bin/pxc_scheduler_handler
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxysql-trixie-build-log
+          path: ${{ runner.temp }}/proxysql-build.log
+        if: always()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxysql-trixie-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # The Pulp environment uses the same Psono settings and runner as PacketFence's dependency publisher.
+  publish:
+    if: inputs.publish && github.repository == 'inverse-inc/proxysql' && github.ref_name == 'feature/packetfence-trixie-3.0.13'
+    needs: build
+    runs-on: packetfence-perl-package-build
+    environment: pulp-packages
+    concurrency:
+      group: pulp-dependency-${{ inputs.packetfence_branch }}-debian13
+      cancel-in-progress: false
+    container:
+      image: ghcr.io/inverse-inc/packetfence/publish-ppa:latest
+      credentials:
+        username: ${{ vars.USER_GITHUB }}
+        password: ${{ secrets.TOKEN_GITHUB }}
+      # The runner's /etc/hosts reaches packages.packetfence.com over the VPC (the API refuses the public path).
+      volumes: [/etc/hosts:/etc/hosts:ro]
+    steps:
+      - name: Validate the PacketFence destination branch
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ inputs.packetfence_branch }}
+        run: |
+          if [[ ! $BRANCH_NAME =~ ^(devel|maintenance/[0-9]+\.[0-9]+)$ ]]; then
+            echo 'The destination must be devel or maintenance/X.Y.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: inverse-inc/packetfence
+          ref: ${{ inputs.packetfence_branch }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: proxysql-trixie-amd64
+          path: ${{ runner.temp }}/proxysql-packages
+      - name: Publish to the PacketFence Trixie repository
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ inputs.packetfence_branch }}
+          PF_PACKAGE_ORIGIN: ${{ vars.PF_PACKAGE_ORIGIN || 'https://packages.packetfence.com' }}
+          PSONO_CI_API_KEY_ID: ${{ secrets.PSONO_API_KEY_ID }}
+          PSONO_CI_API_SECRET_KEY_HEX: ${{ secrets.PSONO_API_KEY_SECRET_KEY }}
+          PSONO_CI_PULP_PACKAGES_ID: ${{ vars.PSONO_CI_PULP_PACKAGES_ID }}
+        run: |
+          set -euo pipefail
+          if ! grep -Eq "^OS_SUPPORTED='([^']* )?Debian-13( [^']*)?'$" ci/lib/common/functions.sh; then
+            echo 'The selected PacketFence branch has no Debian 13 package target.' >&2
+            exit 1
+          fi
+          python3 -c 'import requests_toolbelt' 2>/dev/null || {
+            apt-get update -qq
+            apt-get install -yq python3-requests-toolbelt
+          }
+          shopt -s nullglob
+          packages=("$RUNNER_TEMP/proxysql-packages/"*.deb)
+          bash ci/pulp/publish-dependency.sh debian13 "${packages[@]}"
+
+      # A container job runs as root on the runner's own directories: give them back, or the next checkout there fails.
+      - name: Give the workspace back to the runner user
+        if: always()
+        shell: bash
+        run: chown -hR "$(stat -c '%u:%g' "$RUNNER_TEMP")" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
