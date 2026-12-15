@@ -7,10 +7,10 @@ on:
         description: Publish the built packages to PacketFence Pulp
         type: boolean
         default: false
-      packetfence_branch:
-        description: PacketFence devel or maintenance/X.Y branch for the target release
+      packetfence_release:
+        description: PacketFence release in Pulp (X.Y)
         type: string
-        default: devel
+        default: '16.0'
 
 permissions:
   contents: read
@@ -63,26 +63,26 @@ jobs:
     runs-on: packetfence-perl-package-build
     environment: pulp-packages
     concurrency:
-      group: pulp-dependency-${{ inputs.packetfence_branch }}-debian13
+      group: pulp-dependency-${{ inputs.packetfence_release }}-debian13
       cancel-in-progress: false
     container:
       image: ghcr.io/inverse-inc/packetfence/publish-ppa:latest
       # The runner's /etc/hosts reaches packages.packetfence.com over the VPC (the API refuses the public path).
       volumes: [/etc/hosts:/etc/hosts:ro]
     steps:
-      - name: Validate the PacketFence destination branch
+      - name: Validate the PacketFence release
         shell: bash
         env:
-          BRANCH_NAME: ${{ inputs.packetfence_branch }}
+          PACKETFENCE_RELEASE: ${{ inputs.packetfence_release }}
         run: |
-          if [[ ! $BRANCH_NAME =~ ^(devel|maintenance/[0-9]+\.[0-9]+)$ ]]; then
-            echo 'The destination must be devel or maintenance/X.Y.' >&2
+          if [[ ! $PACKETFENCE_RELEASE =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo 'The PacketFence release must use X.Y format.' >&2
             exit 1
           fi
       - uses: actions/checkout@v4
         with:
           repository: inverse-inc/packetfence
-          ref: ${{ inputs.packetfence_branch }}
+          ref: devel
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -91,24 +91,20 @@ jobs:
       - name: Publish to the PacketFence Trixie repository
         shell: bash
         env:
-          BRANCH_NAME: ${{ inputs.packetfence_branch }}
+          PACKETFENCE_RELEASE: ${{ inputs.packetfence_release }}
           PF_PACKAGE_ORIGIN: ${{ vars.PF_PACKAGE_ORIGIN || 'https://packages.packetfence.com' }}
           PSONO_CI_API_KEY_ID: ${{ secrets.PSONO_API_KEY_ID }}
           PSONO_CI_API_SECRET_KEY_HEX: ${{ secrets.PSONO_API_KEY_SECRET_KEY }}
           PSONO_CI_PULP_PACKAGES_ID: ${{ vars.PSONO_CI_PULP_PACKAGES_ID }}
         run: |
           set -euo pipefail
-          if ! grep -Eq "^OS_SUPPORTED='([^']* )?Debian-13( [^']*)?'$" ci/lib/common/functions.sh; then
-            echo 'The selected PacketFence branch has no Debian 13 package target.' >&2
-            exit 1
-          fi
           python3 -c 'import requests_toolbelt' 2>/dev/null || {
             apt-get update -qq
             apt-get install -yq python3-requests-toolbelt
           }
           shopt -s nullglob
           packages=("$RUNNER_TEMP/proxysql-packages/"*.deb)
-          bash ci/pulp/publish-dependency.sh debian13 "${packages[@]}"
+          bash ci/pulp/publish-dependency.sh --release "$PACKETFENCE_RELEASE" debian13 "${packages[@]}"
 
       # A container job runs as root on the runner's own directories: give them back, or the next checkout there fails.
       - name: Give the workspace back to the runner user
