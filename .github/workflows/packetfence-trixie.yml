@@ -30,10 +30,7 @@ jobs:
           git merge-base --is-ancestor v3.0.13 HEAD
           docker buildx build --platform linux/amd64 --progress plain \
             --file docker/local_builder/Dockerfile.trixie --output type=local,dest=dist . \
-            > "$RUNNER_TEMP/proxysql-build.log" 2>&1 || {
-              tail -150 "$RUNNER_TEMP/proxysql-build.log" >&2
-              exit 1
-            }
+            2>&1 | tee "$RUNNER_TEMP/proxysql-build.log"
           dpkg-deb -f dist/proxysql_*.deb Package Version Architecture
           dpkg-deb -f dist/proxysql-pxc-scheduler_*.deb Package Version Architecture
           package_dir=$(mktemp -d)
