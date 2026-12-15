@@ -70,9 +70,6 @@ jobs:
       cancel-in-progress: false
     container:
       image: ghcr.io/inverse-inc/packetfence/publish-ppa:latest
-      credentials:
-        username: ${{ vars.USER_GITHUB }}
-        password: ${{ secrets.TOKEN_GITHUB }}
       # The runner's /etc/hosts reaches packages.packetfence.com over the VPC (the API refuses the public path).
       volumes: [/etc/hosts:/etc/hosts:ro]
     steps:
