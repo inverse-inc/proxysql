@@ -1,0 +1,43 @@
+FROM golang:1.26.4-trixie AS scheduler
+ARG SCHEDULER_COMMIT=1ee986f38e48607d1f5ed51242ebbf8fb3ec5e2e
+WORKDIR /src
+RUN git init && \
+    git fetch --depth 1 https://github.com/fdurand/pxc_scheduler_handler.git "${SCHEDULER_COMMIT}" && \
+    git checkout --detach FETCH_HEAD && \
+    CGO_ENABLED=0 go build -trimpath -o /pxc_scheduler_handler .
+
+FROM debian:13-slim AS build
+ARG DEBIAN_FRONTEND=noninteractive
+ARG PROXYSQL_VERSION=3.0.13+pf1
+ARG SCHEDULER_VERSION=0.0+git1ee986f-pf1
+ENV CC=gcc CXX=g++ MAKE=make CURVER=${PROXYSQL_VERSION} PKG_RELEASE=debian13 \
+    BLD_NAME=proxysql PROXYSQL_BUILD_TYPE=clickhouse
+
+RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+    automake bison bzip2 ca-certificates cmake curl equivs flex g++ gawk gcc git \
+    libevent-dev libgnutls28-dev libicu-dev libmariadb-dev libncurses-dev \
+    libssl-dev libsystemd-dev libtirpc-dev libtool libunwind-dev make openssl \
+    patch pkg-config python3 uuid-dev xz-utils && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/proxysql
+COPY . .
+RUN mkdir -p /root/ctl /out && \
+    cp docker/images/proxysql/deb-compliant/ctl/* /root/ctl/ && \
+    sed -i '/^Depends:/s/$/, libsystemd0/' /root/ctl/proxysql.ctl && \
+    GIT_VERSION=$(git describe --tags --long --abbrev=7) \
+    MAKEOPT="-j$(nproc) SYSTEMD=1" docker/images/proxysql/deb-compliant/entrypoint/entrypoint.bash && \
+    cp "binaries/proxysql_${CURVER}-${PKG_RELEASE}_$(dpkg --print-architecture).deb" /out/
+
+COPY --from=scheduler /pxc_scheduler_handler /tmp/scheduler/usr/bin/pxc_scheduler_handler
+RUN mkdir -p /tmp/scheduler/DEBIAN && \
+    printf '%s\n' \
+      'Package: proxysql-pxc-scheduler' \
+      "Version: ${SCHEDULER_VERSION}" \
+      "Architecture: $(dpkg --print-architecture)" \
+      'Maintainer: PacketFence Team <support@packetfence.org>' \
+      'Description: Percona XtraDB Cluster scheduler for ProxySQL' \
+      > /tmp/scheduler/DEBIAN/control && \
+    dpkg-deb --root-owner-group --build /tmp/scheduler /out
+
+FROM scratch AS packages
+COPY --from=build /out/ /
