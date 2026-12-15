@@ -5,6 +5,8 @@
 
 <a><img src="https://i0.wp.com/proxysql.com/wp-content/uploads/2020/04/ProxySQL-Colour-Logo.png?fit=800%2C278&ssl=1" alt="ProxySQL"></a>
 
+[Build PacketFence packages for Debian 13 with GitHub Actions](.github/packetfence-trixie.md)
+
 Table of Contents
 =================
 
