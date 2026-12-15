@@ -81,8 +81,6 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
-          repository: inverse-inc/packetfence
-          ref: devel
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -98,13 +96,13 @@ jobs:
           PSONO_CI_PULP_PACKAGES_ID: ${{ vars.PSONO_CI_PULP_PACKAGES_ID }}
         run: |
           set -euo pipefail
-          python3 -c 'import requests_toolbelt' 2>/dev/null || {
+          python3 -c 'import nacl, requests, requests_toolbelt' 2>/dev/null || {
             apt-get update -qq
-            apt-get install -yq python3-requests-toolbelt
+            apt-get install -yq python3-nacl python3-requests python3-requests-toolbelt
           }
           shopt -s nullglob
           packages=("$RUNNER_TEMP/proxysql-packages/"*.deb)
-          bash ci/pulp/publish-dependency.sh --release "$PACKETFENCE_RELEASE" debian13 "${packages[@]}"
+          python3 .github/scripts/pulp/publish-trixie.py --release "$PACKETFENCE_RELEASE" "${packages[@]}"
 
       # A container job runs as root on the runner's own directories: give them back, or the next checkout there fails.
       - name: Give the workspace back to the runner user
