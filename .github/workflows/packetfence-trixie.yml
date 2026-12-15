@@ -18,16 +18,32 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'refs/heads/feature/packetfence-trixie-3.0.13' || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify and identify the ProxySQL source
+        id: source
+        run: |
+          set -euo pipefail
+          git log -1 --format='Building ProxySQL commit %H (%s)'
+          git fetch --no-tags https://github.com/sysown/proxysql.git refs/tags/v3.0.13:refs/tags/v3.0.13
+          if ! git merge-base --is-ancestor v3.0.13 HEAD; then
+            echo '::error::This checkout does not contain ProxySQL v3.0.13. Select feature/packetfence-trixie-3.0.13 or the default branch.'
+            exit 1
+          fi
+          if [[ ! -f docker/local_builder/Dockerfile.trixie ]]; then
+            echo '::error::Dockerfile.trixie is missing from this checkout.'
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Build Trixie packages
         run: |
           set -euo pipefail
-          git fetch --no-tags https://github.com/sysown/proxysql.git refs/tags/v3.0.13:refs/tags/v3.0.13
-          git merge-base --is-ancestor v3.0.13 HEAD
           docker buildx build --platform linux/amd64 --progress plain \
             --file docker/local_builder/Dockerfile.trixie --output type=local,dest=dist . \
             2>&1 | tee "$RUNNER_TEMP/proxysql-build.log"
@@ -58,7 +74,10 @@ jobs:
 
   # The Pulp environment uses the same Psono settings and runner as PacketFence's dependency publisher.
   publish:
-    if: inputs.publish && github.repository == 'inverse-inc/proxysql' && github.ref_name == 'feature/packetfence-trixie-3.0.13'
+    if: >-
+      inputs.publish && github.repository == 'inverse-inc/proxysql' &&
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+      github.ref == 'refs/heads/feature/packetfence-trixie-3.0.13')
     needs: build
     runs-on: packetfence-perl-package-build
     environment: pulp-packages
@@ -81,6 +100,7 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.build.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
